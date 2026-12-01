@@ -47,16 +47,17 @@ jobs:
           cp "$LIMINE_DIR/limine-bios-cd.bin" build/iso/boot/limine/
           cp "$LIMINE_DIR/limine-uefi-cd.bin" build/iso/boot/limine/
           cp "$(find "$LIMINE_DIR" -name BOOTX64.EFI -type f | head -n 1)" build/iso/EFI/BOOT/BOOTX64.EFI
-          xorriso -as mkisofs \
+          xorriso -as mkisofs -R -r -J \
             -b boot/limine/limine-bios-cd.bin \
-            -no-emul-boot -boot-load-size 4 -boot-info-table \
+            -no-emul-boot -boot-load-size 4 -boot-info-table -hfsplus \
+            -apm-block-size 2048 \
             --efi-boot boot/limine/limine-uefi-cd.bin \
             -efi-boot-part --efi-boot-image --protective-msdos-label \
             build/iso -o build/kix-os.iso
-          LIMINE_TOOL="$(find "$LIMINE_DIR" -type f -name limine | head -n 1)"
-          test -n "$LIMINE_TOOL"
-          chmod +x "$LIMINE_TOOL"
-          "$LIMINE_TOOL" bios-install build/kix-os.iso
+          # QEMU boots this image through its El Torito CD-ROM entry.
+          # bios-install is only needed when preparing an MBR disk/USB image.
+          file build/kix-os.iso
+          xorriso -indev build/kix-os.iso -report_el_torito plain
           ls -lh build/kix-os.iso
 
       - name: Boot KIX OS in QEMU and verify kernel core
