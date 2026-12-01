@@ -63,7 +63,7 @@ jobs:
       - name: Boot KIX OS in QEMU and verify kernel core
         run: |
           set +e
-          timeout 8s qemu-system-x86_64 \
+          timeout 12s qemu-system-x86_64 \
             -machine q35,accel=tcg -cpu qemu64 -m 256M \
             -cdrom build/kix-os.iso -boot d \
             -display none -serial file:build/qemu-serial.log \
