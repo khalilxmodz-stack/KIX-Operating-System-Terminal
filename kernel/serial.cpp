@@ -14,7 +14,9 @@ inline uint8_t in8(uint16_t port) {
 }
 }
 
-void serial::initialize() {
+SerialConsole console;
+
+void SerialConsole::Initialize() {
     out8(COM1 + 1, 0x00);
     out8(COM1 + 3, 0x80);
     out8(COM1 + 0, 0x01);
@@ -24,30 +26,30 @@ void serial::initialize() {
     out8(COM1 + 4, 0x0B);
 }
 
-void serial::write_char(char value) {
+void SerialConsole::WriteChar(char value) {
     while ((in8(COM1 + 5) & 0x20) == 0) {
         asm volatile("pause");
     }
     out8(COM1, static_cast<uint8_t>(value));
 }
 
-void serial::write(const char* text) {
+void SerialConsole::Write(const char* text) {
     if (!text) return;
     while (*text) {
-        if (*text == '\n') write_char('\r');
-        write_char(*text++);
+        if (*text == '\n') WriteChar('\r');
+        WriteChar(*text++);
     }
 }
 
-void serial::write_hex(uint64_t value) {
+void SerialConsole::WriteHex(uint64_t value) {
     static constexpr char digits[] = "0123456789ABCDEF";
-    serial::write("0x");
+    Write("0x");
     bool started = false;
     for (int shift = 60; shift >= 0; shift -= 4) {
         const uint8_t digit = static_cast<uint8_t>((value >> shift) & 0xF);
         if (digit != 0 || started || shift == 0) {
             started = true;
-            write_char(digits[digit]);
+            WriteChar(digits[digit]);
         }
     }
 }
