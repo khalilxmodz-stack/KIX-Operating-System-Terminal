@@ -37,21 +37,7 @@ void set_gate(uint8_t vector, void* handler, uint8_t attributes = 0x8E) {
     idt[vector].offset_high = static_cast<uint32_t>(address >> 32);
     idt[vector].reserved = 0;
 }
-}
 
-extern "C" void idt_load(const IdtPointer* pointer);
-
-void idt_initialize() {
-    for (uint16_t vector = 0; vector < 48; ++vector) {
-        set_gate(static_cast<uint8_t>(vector), isr_stub_table[vector]);
-    }
-
-    set_gate(0x80, isr_stub_table[48], 0x8E);
-    idt_load(&idt_pointer);
-    serial::write("[OK] IDT: 256 entries prepared; exceptions 0-31, PIC IRQs 32-47, int 0x80\n");
-}
-
-namespace {
 inline void out8(uint16_t port, uint8_t value) {
     asm volatile("outb %0, %1" : : "a"(value), "Nd"(port));
 }
@@ -65,8 +51,20 @@ void pic_eoi(uint8_t irq) {
 }
 }
 
-void pic_initialize() {
-    const uint8_t master_mask = 0xFE; // IRQ0 timer only
+extern "C" void idt_load(const IdtPointer* pointer);
+
+void InterruptDescriptorTable::Initialize() {
+    for (uint16_t vector = 0; vector < 48; ++vector) {
+        set_gate(static_cast<uint8_t>(vector), isr_stub_table[vector]);
+    }
+
+    set_gate(0x80, isr_stub_table[48], 0x8E);
+    idt_load(&idt_pointer);
+    console.Write("[OK] IDT: 256 entries prepared; exceptions 0-31, PIC IRQs 32-47, int 0x80\n");
+}
+
+void ProgrammableInterruptController::Initialize() {
+    const uint8_t master_mask = 0xFE;
     const uint8_t slave_mask = 0xFF;
 
     out8(0x20, 0x11);
@@ -80,39 +78,39 @@ void pic_initialize() {
     out8(0x21, master_mask);
     out8(0xA1, slave_mask);
 
-    serial::write("[OK] PIC: remapped to vectors 32-47; IRQ0 unmasked\n");
+    console.Write("[OK] PIC: remapped to vectors 32-47; IRQ0 unmasked\n");
 }
 
-void pit_initialize(uint32_t frequency_hz) {
+void ProgrammableIntervalTimer::Initialize(uint32_t frequency_hz) {
     if (frequency_hz == 0 || frequency_hz > 1193182) {
-        panic("Invalid PIT frequency");
+        Panic::Halt("Invalid PIT frequency");
     }
 
     const uint32_t divisor = 1193182 / frequency_hz;
     out8(0x43, 0x36);
     out8(0x40, static_cast<uint8_t>(divisor & 0xFF));
     out8(0x40, static_cast<uint8_t>((divisor >> 8) & 0xFF));
-    serial::write("[OK] PIT: programmed periodic timer\n");
+    console.Write("[OK] PIT: programmed periodic timer\n");
 }
 
-uint64_t timer_ticks() {
+uint64_t InterruptManager::TimerTicks() {
     return ticks;
 }
 
-extern "C" void interrupt_dispatch(InterruptFrame* frame) {
-    if (!frame) panic("Null interrupt frame");
+void InterruptManager::Dispatch(InterruptFrame* frame) {
+    if (!frame) Panic::Halt("Null interrupt frame");
 
     const uint64_t vector = frame->vector;
 
     if (vector < 32) {
-        serial::write("\n[EXCEPTION] Vector ");
-        serial::write_hex(vector);
-        serial::write(" error=");
-        serial::write_hex(frame->error_code);
-        serial::write(" RIP=");
-        serial::write_hex(frame->rip);
-        serial::write("\n");
-        panic("CPU exception");
+        console.Write("\n[EXCEPTION] Vector ");
+        console.WriteHex(vector);
+        console.Write(" error=");
+        console.WriteHex(frame->error_code);
+        console.Write(" RIP=");
+        console.WriteHex(frame->rip);
+        console.Write("\n");
+        Panic::Halt("CPU exception");
     }
 
     if (vector >= 32 && vector <= 47) {
@@ -121,18 +119,21 @@ extern "C" void interrupt_dispatch(InterruptFrame* frame) {
             ticks = ticks + 1;
             if (!first_timer_irq) {
                 first_timer_irq = true;
-                serial::write("[OK] IRQ0: first timer interrupt received\n");
+                console.Write("[OK] IRQ0: first timer interrupt received\n");
             }
         }
         pic_eoi(irq);
         return;
     }
 
-    if (vector == 0x80) {
-        return;
-    }
+    if (vector == 0x80) return;
 
-    serial::write("[WARN] Unhandled interrupt vector ");
-    serial::write_hex(vector);
-    serial::write("\n");
+    console.Write("[WARN] Unhandled interrupt vector ");
+    console.WriteHex(vector);
+    console.Write("\n");
+}
+
+// C ABI bridge required by the assembly interrupt stubs.
+extern "C" void interrupt_dispatch(InterruptFrame* frame) {
+    InterruptManager::Dispatch(frame);
 }
