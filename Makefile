@@ -18,6 +18,7 @@ LDFLAGS  := -nostdlib -z max-page-size=0x1000 -T linker.ld
 
 CPP_SOURCES := \
     kernel/main.cpp \
+    kernel/core/kernel.cpp \
     kernel/serial.cpp \
     kernel/panic.cpp \
     kernel/arch/x86_64/gdt.cpp \
