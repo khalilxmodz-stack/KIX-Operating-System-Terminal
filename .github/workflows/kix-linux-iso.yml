@@ -33,29 +33,51 @@ jobs:
           wget -q https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.12.tar.xz -O linux.tar.xz
           tar -xf linux.tar.xz
 
-      - name: Build minimal PID 1
+      - name: Build KIX init and terminal
         run: |
-          mkdir -p linux/rootfs/dev
+          mkdir -p linux/rootfs/dev linux/rootfs/bin linux/rootfs/proc linux/rootfs/sys
           gcc -static -Os -s -Wl,--build-id=none \
             linux/init.c -o linux/rootfs/init
+          gcc -static -Os -s -Wl,--build-id=none \
+            linux/terminal.c -o linux/rootfs/bin/kix-terminal
           sudo mknod linux/rootfs/dev/console c 5 1
           sudo chmod 600 linux/rootfs/dev/console
-          chmod 755 linux/rootfs/init
+          chmod 755 linux/rootfs/init linux/rootfs/bin/kix-terminal
 
-      - name: Configure and compile Linux x86_64
+      - name: Configure Linux keyboard, TTY and device support
         run: |
           cd linux-6.12
           make x86_64_defconfig
           scripts/config --enable BLK_DEV_INITRD
           scripts/config --enable BINFMT_ELF
           scripts/config --enable TTY
+          scripts/config --enable VT
+          scripts/config --enable VT_CONSOLE
           scripts/config --enable PRINTK
+          scripts/config --enable DEVTMPFS
+          scripts/config --enable DEVTMPFS_MOUNT
+          scripts/config --enable INPUT
+          scripts/config --enable INPUT_KEYBOARD
+          scripts/config --enable INPUT_EVDEV
+          scripts/config --enable KEYBOARD_ATKBD
+          scripts/config --enable SERIO
+          scripts/config --enable SERIO_I8042
+          scripts/config --enable HID
+          scripts/config --enable HID_GENERIC
+          scripts/config --enable USB
+          scripts/config --enable USB_HID
+          scripts/config --enable USB_XHCI_HCD
           scripts/config --enable SERIAL_8250
           scripts/config --enable SERIAL_8250_CONSOLE
           scripts/config --enable INITRAMFS_COMPRESSION_GZIP
           scripts/config --set-str INITRAMFS_SOURCE "$GITHUB_WORKSPACE/linux/rootfs"
           make olddefconfig
-          grep -E 'CONFIG_(BLK_DEV_INITRD|BINFMT_ELF|SERIAL_8250_CONSOLE|INITRAMFS_SOURCE)=' .config
+          for option in VT VT_CONSOLE DEVTMPFS DEVTMPFS_MOUNT INPUT INPUT_KEYBOARD INPUT_EVDEV KEYBOARD_ATKBD SERIO_I8042 HID_GENERIC USB_HID SERIAL_8250_CONSOLE; do
+            grep -q "^CONFIG_${option}=y$" .config || {
+              echo "Required keyboard/terminal option CONFIG_${option} is not enabled"
+              exit 1
+            }
+          done
           make -j2 bzImage
           mkdir -p "$GITHUB_WORKSPACE/build/iso/boot"
           cp arch/x86/boot/bzImage "$GITHUB_WORKSPACE/build/iso/boot/bzImage"
@@ -68,30 +90,63 @@ jobs:
           file build/kix-linux.iso
           ls -lh build/kix-linux.iso
 
-      - name: Boot ISO in QEMU and verify greeting
+      - name: Boot ISO and test KIX terminal input in QEMU
         run: |
-          set +e
-          timeout 25s qemu-system-x86_64 \
-            -machine q35,accel=tcg -cpu qemu64 -m 512M \
-            -cdrom build/kix-linux.iso -boot d \
-            -display none -serial file:build/qemu-serial.log \
-            -monitor none -no-reboot -no-shutdown
-          QEMU_STATUS=$?
-          set -e
-          if [ "$QEMU_STATUS" -ne 124 ] && [ "$QEMU_STATUS" -ne 0 ]; then
-            echo "QEMU exited unexpectedly: $QEMU_STATUS"
-            cat build/qemu-serial.log || true
-            exit 1
-          fi
+          python3 - <<'PY'
+          import subprocess
+          import time
+
+          log_path = "build/qemu-serial.log"
+          command = [
+              "qemu-system-x86_64",
+              "-machine", "q35,accel=tcg",
+              "-cpu", "qemu64",
+              "-m", "512M",
+              "-cdrom", "build/kix-linux.iso",
+              "-boot", "d",
+              "-display", "none",
+              "-serial", "stdio",
+              "-monitor", "none",
+              "-no-reboot",
+              "-no-shutdown",
+          ]
+
+          with open(log_path, "w", encoding="utf-8") as log:
+              process = subprocess.Popen(
+                  command,
+                  stdin=subprocess.PIPE,
+                  stdout=log,
+                  stderr=subprocess.STDOUT,
+                  text=True,
+                  bufsize=1,
+              )
+              try:
+                  time.sleep(12)
+                  if process.poll() is not None:
+                      raise SystemExit("QEMU exited before KIX Terminal became ready")
+                  process.stdin.write("help\nabout\n")
+                  process.stdin.flush()
+                  time.sleep(3)
+              finally:
+                  if process.poll() is None:
+                      process.terminate()
+                  try:
+                      process.wait(timeout=5)
+                  except subprocess.TimeoutExpired:
+                      process.kill()
+                      process.wait()
+          PY
           cat build/qemu-serial.log
           grep -Fq "Hello, Everyone." build/qemu-serial.log
-          echo "KIX Linux boot and greeting test passed."
+          grep -Fq "KIX Terminal commands:" build/qemu-serial.log
+          grep -Fq "Architecture: x86_64" build/qemu-serial.log
+          echo "KIX Linux boot, terminal input, and command tests passed."
 
       - name: Upload ISO and boot log
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: kix-linux-x86_64-iso
+          name: kix-linux-x86_64-keyboard-iso
           path: |
             build/kix-linux.iso
             build/qemu-serial.log
