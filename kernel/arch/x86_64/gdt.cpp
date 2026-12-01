@@ -34,11 +34,11 @@ GdtPointer gdt_pointer = {
 
 extern "C" void gdt_flush(const GdtPointer* pointer);
 
-void gdt_initialize() {
+void Gdt::Initialize() {
     if (gdt_pointer.base == 0) {
-        panic("Invalid GDT address");
+        Panic::Halt("Invalid GDT address");
     }
 
     gdt_flush(&gdt_pointer);
-    serial::write("[OK] GDT: loaded (kernel code/data + user descriptors)\n");
+    console.Write("[OK] GDT: loaded (kernel code/data + user descriptors)\n");
 }
