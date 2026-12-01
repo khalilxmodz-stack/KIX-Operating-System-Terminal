@@ -25,9 +25,25 @@ struct __attribute__((packed)) InterruptFrame {
     uint64_t rflags;
 };
 
-void idt_initialize();
-void pic_initialize();
-void pit_initialize(uint32_t frequency_hz);
-uint64_t timer_ticks();
+class InterruptDescriptorTable {
+public:
+    static void Initialize();
+};
+
+class ProgrammableInterruptController {
+public:
+    static void Initialize();
+};
+
+class ProgrammableIntervalTimer {
+public:
+    static void Initialize(uint32_t frequency_hz);
+};
+
+class InterruptManager {
+public:
+    static uint64_t TimerTicks();
+    static void Dispatch(InterruptFrame* frame);
+};
 
 extern "C" void interrupt_dispatch(InterruptFrame* frame);
