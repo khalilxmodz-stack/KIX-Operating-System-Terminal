@@ -1,0 +1,93 @@
+name: KIX OS - Kernel Build and QEMU Test
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-qemu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build and emulator tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential xorriso mtools qemu-system-x86
+
+      - name: Build freestanding x86_64 kernel
+        run: |
+          make clean all check
+
+      - name: Download Limine binary release
+        run: |
+          curl -fL --retry 3 \
+            https://github.com/Limine-Bootloader/Limine/releases/download/v12.11.3/limine-binary.tar.gz \
+            -o limine-binary.tar.gz
+          mkdir -p build/limine
+          tar -xzf limine-binary.tar.gz -C build/limine
+          LIMINE_DIR="$(dirname "$(find build/limine -name limine-bios.sys -type f | head -n 1)")"
+          test -n "$LIMINE_DIR"
+          echo "LIMINE_DIR=$LIMINE_DIR" >> "$GITHUB_ENV"
+          find "$LIMINE_DIR" -maxdepth 2 -type f -printf '%f\n'
+
+      - name: Create bootable ISO
+        run: |
+          mkdir -p build/iso/boot/limine build/iso/EFI/BOOT
+          cp build/kernel.elf build/iso/boot/kernel.elf
+          cp limine.conf build/iso/limine.conf
+          cp "$LIMINE_DIR/limine-bios.sys" build/iso/boot/limine/
+          cp "$LIMINE_DIR/limine-bios-cd.bin" build/iso/boot/limine/
+          cp "$LIMINE_DIR/limine-uefi-cd.bin" build/iso/boot/limine/
+          cp "$(find "$LIMINE_DIR" -name BOOTX64.EFI -type f | head -n 1)" build/iso/EFI/BOOT/BOOTX64.EFI
+          xorriso -as mkisofs \
+            -b boot/limine/limine-bios-cd.bin \
+            -no-emul-boot -boot-load-size 4 -boot-info-table \
+            --efi-boot boot/limine/limine-uefi-cd.bin \
+            -efi-boot-part --efi-boot-image --protective-msdos-label \
+            build/iso -o build/kix-os.iso
+          LIMINE_TOOL="$(find "$LIMINE_DIR" -type f -name limine | head -n 1)"
+          test -n "$LIMINE_TOOL"
+          chmod +x "$LIMINE_TOOL"
+          "$LIMINE_TOOL" bios-install build/kix-os.iso
+          ls -lh build/kix-os.iso
+
+      - name: Boot KIX OS in QEMU and verify kernel core
+        run: |
+          set +e
+          timeout 8s qemu-system-x86_64 \
+            -machine q35,accel=tcg -cpu qemu64 -m 256M \
+            -cdrom build/kix-os.iso -boot d \
+            -display none -serial file:build/qemu-serial.log \
+            -no-reboot -no-shutdown
+          QEMU_STATUS=$?
+          set -e
+          if [ "$QEMU_STATUS" -ne 124 ] && [ "$QEMU_STATUS" -ne 0 ]; then
+            echo "QEMU exited unexpectedly: $QEMU_STATUS"
+            cat build/qemu-serial.log || true
+            exit 1
+          fi
+          cat build/qemu-serial.log
+          grep -q "KIX: kernel entry reached" build/qemu-serial.log
+          grep -q "GDT: loaded" build/qemu-serial.log
+          grep -q "IDT: 256 entries prepared" build/qemu-serial.log
+          grep -q "IDT software interrupt test passed" build/qemu-serial.log
+          grep -q "IRQ0: first timer interrupt received" build/qemu-serial.log
+          echo "KIX OS boot, GDT, IDT, software interrupt and PIT IRQ tests passed."
+
+      - name: Upload bootable ISO and serial log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kix-os-x86_64-build
+          path: |
+            build/kix-os.iso
+            build/qemu-serial.log
+          if-no-files-found: warn
