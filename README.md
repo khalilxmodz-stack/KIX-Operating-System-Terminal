@@ -11,7 +11,7 @@ This repository currently implements only:
 
 The terminal shell, memory manager, keyboard driver, filesystem, process manager, and user applications are intentionally out of scope for this milestone.
 
-## Technology
+The linker keeps Limine request data, executable code, read-only data, and writable data in separate ordered ELF load segments.\n\n## Technology
 
 - C++20 (freestanding)
 - x86_64
