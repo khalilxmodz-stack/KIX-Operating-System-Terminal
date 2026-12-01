@@ -1,7 +1,7 @@
 #include "kernel.hpp"
 #include "../serial.hpp"
 #include "../panic.hpp"
-#include "../limine_requests.hpp"
+#include "limine_requests.hpp"
 #include "../arch/x86_64/gdt.hpp"
 #include "../arch/x86_64/interrupts.hpp"
 
