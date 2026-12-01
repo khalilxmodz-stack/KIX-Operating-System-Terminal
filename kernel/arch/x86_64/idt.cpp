@@ -118,7 +118,7 @@ extern "C" void interrupt_dispatch(InterruptFrame* frame) {
     if (vector >= 32 && vector <= 47) {
         const uint8_t irq = static_cast<uint8_t>(vector - 32);
         if (irq == 0) {
-            ++ticks;
+            ticks = ticks + 1;
             if (!first_timer_irq) {
                 first_timer_irq = true;
                 serial::write("[OK] IRQ0: first timer interrupt received\n");
