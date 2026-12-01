@@ -1,3 +1,6 @@
 #pragma once
 
-[[noreturn]] void panic(const char* reason);
+class Panic {
+public:
+    [[noreturn]] static void Halt(const char* reason);
+};
