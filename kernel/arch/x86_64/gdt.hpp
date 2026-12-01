@@ -1,3 +1,6 @@
 #pragma once
 
-void gdt_initialize();
+class Gdt {
+public:
+    static void Initialize();
+};
