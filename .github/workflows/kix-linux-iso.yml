@@ -1,0 +1,98 @@
+name: KIX Linux ISO
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "linux/**"
+      - ".github/workflows/kix-linux-iso.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-linux-iso:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install kernel, ISO and emulator tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential bc bison flex libssl-dev libelf-dev \
+            cpio xz-utils wget xorriso grub-pc-bin grub-efi-amd64-bin \
+            mtools qemu-system-x86
+
+      - name: Download Linux kernel source
+        run: |
+          wget -q https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.12.tar.xz -O linux.tar.xz
+          tar -xf linux.tar.xz
+
+      - name: Build minimal PID 1
+        run: |
+          mkdir -p linux/rootfs/dev
+          gcc -static -Os -s -Wl,--build-id=none \
+            linux/init.c -o linux/rootfs/init
+          sudo mknod linux/rootfs/dev/console c 5 1
+          sudo chmod 600 linux/rootfs/dev/console
+          chmod 755 linux/rootfs/init
+
+      - name: Configure and compile Linux x86_64
+        run: |
+          cd linux-6.12
+          make x86_64_defconfig
+          scripts/config --enable BLK_DEV_INITRD
+          scripts/config --enable BINFMT_ELF
+          scripts/config --enable TTY
+          scripts/config --enable PRINTK
+          scripts/config --enable SERIAL_8250
+          scripts/config --enable SERIAL_8250_CONSOLE
+          scripts/config --enable INITRAMFS_COMPRESSION_GZIP
+          scripts/config --set-str INITRAMFS_SOURCE "$GITHUB_WORKSPACE/linux/rootfs"
+          make olddefconfig
+          grep -E 'CONFIG_(BLK_DEV_INITRD|BINFMT_ELF|SERIAL_8250_CONSOLE|INITRAMFS_SOURCE)=' .config
+          make -j2 bzImage
+          mkdir -p "$GITHUB_WORKSPACE/build/iso/boot"
+          cp arch/x86/boot/bzImage "$GITHUB_WORKSPACE/build/iso/boot/bzImage"
+
+      - name: Create bootable BIOS and UEFI ISO
+        run: |
+          mkdir -p build/iso/boot/grub
+          cp linux/grub.cfg build/iso/boot/grub/grub.cfg
+          grub-mkrescue -o build/kix-linux.iso build/iso
+          file build/kix-linux.iso
+          ls -lh build/kix-linux.iso
+
+      - name: Boot ISO in QEMU and verify greeting
+        run: |
+          set +e
+          timeout 25s qemu-system-x86_64 \
+            -machine q35,accel=tcg -cpu qemu64 -m 512M \
+            -cdrom build/kix-linux.iso -boot d \
+            -display none -serial file:build/qemu-serial.log \
+            -monitor none -no-reboot -no-shutdown
+          QEMU_STATUS=$?
+          set -e
+          if [ "$QEMU_STATUS" -ne 124 ] && [ "$QEMU_STATUS" -ne 0 ]; then
+            echo "QEMU exited unexpectedly: $QEMU_STATUS"
+            cat build/qemu-serial.log || true
+            exit 1
+          fi
+          cat build/qemu-serial.log
+          grep -Fq "Hello, Everyone." build/qemu-serial.log
+          echo "KIX Linux boot and greeting test passed."
+
+      - name: Upload ISO and boot log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kix-linux-x86_64-iso
+          path: |
+            build/kix-linux.iso
+            build/qemu-serial.log
+          if-no-files-found: warn
