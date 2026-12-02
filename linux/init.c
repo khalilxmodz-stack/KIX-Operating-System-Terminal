@@ -51,7 +51,7 @@ static pid_t start_terminal(const char *device) {
 static void mount_system_filesystems(void) {
     if (mount("devtmpfs", "/dev", "devtmpfs", MS_NOSUID, "mode=0755") < 0 &&
         errno != EBUSY) {
-        dprintf(STDERR_FILENO, "[KIX] devtmpfs mount failed: %s\\n",
+        dprintf(STDERR_FILENO, "[KIX] devtmpfs mount failed: %s\n",
                 strerror(errno));
     }
 
